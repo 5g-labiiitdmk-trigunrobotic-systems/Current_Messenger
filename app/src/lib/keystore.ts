@@ -9,6 +9,7 @@ import { supabase } from './supabase';
 // via Supabase's device_keys table. See crypto.ts for the actual
 // encrypt/decrypt primitives these keys feed.
 const SECRET_KEY_STORE_ID = 'current_e2e_secret_key';
+const LAST_SEEN_REFRESH_MS = 6 * 60 * 60 * 1000;
 
 /**
  * Loads this device's E2E keypair for the given user, generating one on
@@ -90,8 +91,16 @@ async function loadOrCreateDeviceKeyPair(userId: string): Promise<KeyPairB64> {
  * already on record for this user.
  */
 export async function publishPublicKey(userId: string, publicKey: string) {
-  const { data: existing } = await supabase.from('device_keys').select('id').eq('user_id', userId).eq('public_key', publicKey).maybeSingle();
-  if (existing) return;
+  const { data: existing } = await supabase.from('device_keys').select('id, last_seen_at').eq('user_id', userId).eq('public_key', publicKey).maybeSingle();
+  if (existing) {
+    // Issue 44: tell the server this key is in use NOW, so senders prefer it
+    // over stale rows left by old installs. At most once every 6 hours.
+    const seen = (existing as { last_seen_at?: string }).last_seen_at;
+    if (!seen || Date.now() - new Date(seen).getTime() > LAST_SEEN_REFRESH_MS) {
+      await supabase.from('device_keys').update({ last_seen_at: new Date().toISOString() }).eq('id', (existing as { id: string }).id);
+    }
+    return;
+  }
 
   const deviceLabel = Platform.OS === 'ios' ? 'iOS device' : 'Android device';
   const applicationId = Application.applicationId ?? undefined;
@@ -190,16 +199,60 @@ const MAX_ENCRYPT_TARGET_KEYS = 4;
  * callers need all of them, not just the newest.
  */
 export async function fetchActivePublicKeys(userId: string, limit = MAX_ACTIVE_KEYS): Promise<string[]> {
-  const { data, error } = await supabase
+  // Newest-SEEN first (issue 44): the key a device is really using outranks
+  // stale rows left behind by reinstalls. If the last_seen_at column is not
+  // there yet (migration 0017 not applied), fall back to created_at so
+  // messaging never breaks.
+  let res = await supabase
     .from('device_keys')
     .select('public_key')
     .eq('user_id', userId)
     .eq('is_active', true)
+    .order('last_seen_at', { ascending: false })
     .order('created_at', { ascending: false })
     .limit(limit);
+  if (res.error) {
+    res = await supabase
+      .from('device_keys')
+      .select('public_key')
+      .eq('user_id', userId)
+      .eq('is_active', true)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+  }
+  const { data, error } = res;
   if (error || !data) return [];
   const keys = (data as { public_key: string }[]).map((r) => r.public_key);
   return keys.filter((k, i) => keys.indexOf(k) === i);
+}
+
+/**
+ * True if `publicKey` is an active key published by `userId`. A message names
+ * the key it was sent with, but the sender could name ANY key, so the name is
+ * only used after the server confirms it belongs to that sender.
+ */
+export async function isActiveKeyOf(userId: string, publicKey: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('device_keys')
+    .select('id')
+    .eq('user_id', userId)
+    .eq('public_key', publicKey)
+    .eq('is_active', true)
+    .maybeSingle();
+  return !error && !!data;
+}
+
+/**
+ * The sender keys to try for an incoming message: all their recent active
+ * keys, plus (issue 44) the exact key the message names even when it is older
+ * than the recent list — but only if that key really belongs to the sender.
+ */
+export async function resolveSenderKeys(senderId: string, namedKey?: string | null): Promise<string[]> {
+  const keys = await fetchActivePublicKeysWithRetry(senderId);
+  if (namedKey && !keys.includes(namedKey) && (await isActiveKeyOf(senderId, namedKey))) {
+    return [namedKey, ...keys];
+  }
+  return keys;
 }
 
 // Same retry rationale as fetchPublicKeyWithRetry, for the full key list.

@@ -19,9 +19,9 @@ what is still open). Times are IST.
 | Google Play | Live in India, v1.0.1 (does **not** have the app fixes). Build 8 for Android still to be made. |
 | App Store | Build 7 in TestFlight, **not submitted**. Build 8 (iOS) was built on EAS on 2026-11-01 from `main` at `741dbb6`; submit to TestFlight is the next step; then the iPhone screen recording and the reply to Apple's Guideline 2.1 request. |
 | Relay (Render) | Live on `main` with all relay fixes (including 9 and 16). Verified: start-up log shows groups restored from the database. Free plan, sleeps when idle. |
-| Database (Supabase) | Migrations 0006 to 0013, 0015 and 0016 applied on 2026-11-01. `supabase/pending/0014_users_restrict_read.sql` is HELD (see issue 2). |
+| Database (Supabase) | Migrations 0006 to 0013, 0015 and 0016 applied on 2026-11-01. **0017 (issue 44) is NOT applied yet**: apply before build 10 goes out. `supabase/pending/0014_users_restrict_read.sql` is HELD (see issue 2). |
 | `main` branch | Every bug in the register is fixed and merged, except the held issue 2 step 2, the Android permission trimming (analysed, unchanged) and issue 40 (product limit). |
-| Build 8 | The first iOS build 8 (2026-11-01, `main` `741dbb6`) was rejected by Apple (ITMS-90592, see log 2026-11-02); the fix is in `main` (`c738f26`). iOS must be rebuilt (becomes build 9). Android not started. EAS numbers the build itself. |
+| Build 8/9 | The first iOS build 8 (2026-11-01) was rejected by Apple (ITMS-90592); the fix is in `main` (`c738f26`). iOS **build 9** was uploaded and shows **Complete** in TestFlight (2026-11-04). Android not started. EAS numbers the build itself. Apple's Guideline 2.1 reply is in progress: the screen recording is being made on the iOS Simulator (the TestFlight tester invite loops at Apple sign-in). Issue 44 (key pile-up) is fixed on a branch and ships with **build 10**. |
 
 ---
 
@@ -47,6 +47,7 @@ Severity: C = critical, H = high, M = medium, L = low. Where = DB / relay / app 
 | 26 | Local chat database deleted on any open error (disk full, locked, I/O), losing all history | app | branch `fix/issue-26-db-open-wipe` | In `main`, needs build 8 |
 | 21 | Audio session left in recording mode after a voice note (earpiece / low volume afterwards) | app | branch `fix/issue-21-audio-mode` | In `main`, needs build 8 |
 | 42 | Notifications went to a phone the account had left (one push token per account) | app + DB + relay | branch `fix/issue-42-device-push-tokens` | In `main`; run migration 0008 in Supabase; needs build 8 |
+| 44 | "[unable to decrypt]" when a device's key is older than the newest few of many stale `device_keys` rows (30 to 45 per test account) | app + DB | branch `fix/issue-44-stale-device-keys` | Fixed on branch; apply migration 0017; ships with build 10; cleanup `pending/0018` held |
 | 1 | `contact_requests` RLS: a user could insert an already-approved request, or approve their own pending request, or rewrite its parties | DB | branch `fix/issue-1-contact-rls` (migration 0009) | In `main`; run migration 0009 in Supabase; no build needed |
 | 8 (email part) | Users could store `email_verified = true` without confirming their email | DB | branch `fix/issue-8-email-verified` (migration 0010) | In `main`; run migration 0010 in Supabase; no build needed |
 | 17 | Transfer log (who messaged whom, when, size) kept forever | DB | branch `fix/issue-17-transfer-log` (migration 0011) | In `main`; run migration in Supabase; no build needed |
@@ -476,6 +477,19 @@ Severity: C = critical, H = high, M = medium, L = low. Where = DB / relay / app 
 - **Limits of the Simulator:** no push notifications, no real camera or microphone, calls and QR scan cannot be tested, no Face ID unless enabled in the Simulator menu. Login, chats, groups, contacts, block/report and Delete account work. A Simulator recording may not satisfy Apple's request for a screen recording from a physical device.
 - **Not tested:** the profile was validated as JSON only; no simulator build was made here.
 - **Shipped:** merged to `main`.
+
+### 2026-11-08: Issue 44 — "[unable to decrypt]" from stale device keys (branch `fix/issue-44-stale-device-keys`)
+- **Seen:** in the iOS Simulator (account `5glabiiitdmk`), a message from the other test account showed "[unable to decrypt]" even after fresh messages. A read-only look at the live `device_keys` table showed **30** active keys for that account and **45** for `husenbashasompur294` (nothing ever deactivates a key; every reinstall/rebuild adds one). The Simulator's own key did not change across the reinstall (iOS keeps Keychain items), so the receiving key was fine.
+- **Root cause (code):** `decryptPayload` only uses the sender key named in a message if that key is in the sender's newest 8 keys, and sending encrypts only to the recipient's newest 4 keys by `created_at`. A real device whose key is older than a few newer test installs becomes unreadable. A normal one-phone user is not affected; anyone who reinstalls several times or has several devices can be. This was found by reading the code and the table; the exact key behind the one Simulator message was not identified.
+- **Changes:**
+  - `supabase/migrations/0017_device_keys_last_seen.sql`: new `last_seen_at` (back-filled from `created_at`, so old builds see the same order).
+  - `app/src/lib/keystore.ts`: `publishPublicKey` refreshes `last_seen_at` (at most every 6 h); `fetchActivePublicKeys` orders newest-seen first and falls back to `created_at` if the column is missing; new `isActiveKeyOf` and `resolveSenderKeys` (the key a message names is used even when outside the recent list, but only after the server confirms it is an active key of that sender, so a forged name is ignored).
+  - `app/src/state/chatStore.ts`: uses `resolveSenderKeys`.
+  - `supabase/pending/0018_deactivate_stale_device_keys.sql` (**HELD**): keeps each user's 2 most recently seen keys and deactivates keys unseen for 90 days. Run only after build 10 has been the only build in use for weeks, because old builds never refresh `last_seen_at` and would lose good keys.
+- **Tested (12/12, real keystore.ts and crypto.ts with an in-memory Supabase stand-in):** sender with 12 keys whose real key is the 10th newest: old code cannot decrypt, new code can; a forged sender key from another user is not trusted; a deactivated key is not accepted; recently seen but old-created recipient key: old code does not encrypt to it, new code does; works when the column is missing; refresh happens once per 6 h with no duplicate rows. App typecheck clean. Not tested on a phone.
+- **Limits:** photos/voice over 64 KB still go to the newest recipient device only (issue 4 limit); messages already sent unreadable stay unreadable; the fix reaches people only with build 10.
+- **Do before recording/Apple demo:** use freshly created accounts (one key each) for the Simulator recording and for Apple's demo accounts, so a reviewer cannot hit this.
+- **Shipped:** not merged yet.
 
 ---
 
