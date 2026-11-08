@@ -14,8 +14,9 @@ small, must be written down — see "Keeping this memory up to date" at the end.
   Postgres, storage), a Node `ws` relay on Render, WebRTC calls, TweetNaCl E2E,
   SQLCipher local DB (expo-sqlite).
 - Releases: Google Play (India) live at **v1.0.1** (without the fixes below). iOS
-  **build 9** is **Complete** in TestFlight (2026-11-04), not yet submitted for review.
-  Android build 8/9 still to be made. **Build 10** (both stores) will add issue 44.
+  **build 9** is **Complete** in TestFlight (2026-11-04). iOS **build 10** (from `main`
+  `c2f2a60`, includes issue 44) was uploaded to App Store Connect on 2026-11-08 (processing;
+  confirm Complete). None is submitted for App Review. Android still to be built.
 
 ## Repo layout
 - `app/` — the Expo app (`app/app/` screens, `app/src/` lib, state stores, components).

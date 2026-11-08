@@ -21,7 +21,7 @@ what is still open). Times are IST.
 | Relay (Render) | Live on `main` with all relay fixes (including 9 and 16). Verified: start-up log shows groups restored from the database. Free plan, sleeps when idle. |
 | Database (Supabase) | Migrations 0006 to 0013, 0015 and 0016 applied on 2026-11-01. **0017 (issue 44) is NOT applied yet**: apply before build 10 goes out. `supabase/pending/0014_users_restrict_read.sql` is HELD (see issue 2). |
 | `main` branch | Every bug in the register is fixed and merged, except the held issue 2 step 2, the Android permission trimming (analysed, unchanged) and issue 40 (product limit). |
-| Build 8/9 | The first iOS build 8 (2026-11-01) was rejected by Apple (ITMS-90592); the fix is in `main` (`c738f26`). iOS **build 9** was uploaded and shows **Complete** in TestFlight (2026-11-04). Android not started. EAS numbers the build itself. Apple's Guideline 2.1 reply is in progress: the screen recording is being made on the iOS Simulator (the TestFlight tester invite loops at Apple sign-in). Issue 44 (key pile-up) is fixed on a branch and ships with **build 10**. |
+| Build 8/9 | The first iOS build 8 (2026-11-01) was rejected by Apple (ITMS-90592); the fix is in `main` (`c738f26`). iOS **build 9** was uploaded and shows **Complete** in TestFlight (2026-11-04). Android not started. EAS numbers the build itself. Apple's Guideline 2.1 reply is in progress: the screen recording is being made on the iOS Simulator (the TestFlight tester invite loops at Apple sign-in). Issue 44 (key pile-up) is in `main`. **Build 10** (iOS, from `main` `c2f2a60`) was built on EAS and uploaded to App Store Connect on 2026-11-08; Apple was still processing it (check TestFlight for Complete). Android still not built. |
 
 ---
 
@@ -499,6 +499,11 @@ Severity: C = critical, H = high, M = medium, L = low. Where = DB / relay / app 
 - **Do before recording/Apple demo:** use freshly created accounts (one key each) for the Simulator recording and for Apple's demo accounts, so a reviewer cannot hit this.
 - **Applied in Supabase (2026-11-08, via the connector, recorded here because it is not in git):** `0017` (261 rows back-filled, last_seen_at = created_at) and `0018` (function created; pg_cron job `retire-stale-device-keys`, `30 3 * * 0`, active). The cleanup has **not been run by hand**; the first scheduled run is the next Sunday 03:30 UTC (Nov 15).
 - **Shipped:** merged to `main` (2026-11-08). The app part needs **build 10**; the database part is already live and harmless to older builds.
+
+### 2026-11-08: iOS build 10 built and uploaded (no code change)
+- **What:** `npx eas-cli build --platform ios --profile production` from `main` at `c2f2a60` (includes issue 44 and the Simulator-profile fix), then `npx eas-cli submit --platform ios --latest`. Upload succeeded; Apple processes it for 5 to 10 minutes. Android was not built.
+- **Still to check:** build 10 shows Complete in TestFlight; export-compliance questions answered as for build 9; on a device or the Simulator, two NEW accounts message each other with no "[unable to decrypt]".
+- **Shipped:** uploaded to App Store Connect / TestFlight, not submitted for App Review.
 
 ---
 
