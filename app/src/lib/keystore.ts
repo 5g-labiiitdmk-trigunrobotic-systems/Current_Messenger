@@ -91,13 +91,20 @@ async function loadOrCreateDeviceKeyPair(userId: string): Promise<KeyPairB64> {
  * already on record for this user.
  */
 export async function publishPublicKey(userId: string, publicKey: string) {
-  const { data: existing } = await supabase.from('device_keys').select('id, last_seen_at').eq('user_id', userId).eq('public_key', publicKey).maybeSingle();
+  const { data: existing } = await supabase.from('device_keys').select('id, last_seen_at, is_active').eq('user_id', userId).eq('public_key', publicKey).maybeSingle();
   if (existing) {
-    // Issue 44: tell the server this key is in use NOW, so senders prefer it
-    // over stale rows left by old installs. At most once every 6 hours.
-    const seen = (existing as { last_seen_at?: string }).last_seen_at;
-    if (!seen || Date.now() - new Date(seen).getTime() > LAST_SEEN_REFRESH_MS) {
-      await supabase.from('device_keys').update({ last_seen_at: new Date().toISOString() }).eq('id', (existing as { id: string }).id);
+    const row = existing as { id: string; last_seen_at?: string; is_active?: boolean };
+    // Issue 44: a key this device is using must never stay retired. The weekly
+    // cleanup (migration 0018) only retires keys nobody has used for 30 days,
+    // but if one is retired by mistake, this turns it back on at next start.
+    if (row.is_active === false) {
+      await supabase.from('device_keys').update({ is_active: true, last_seen_at: new Date().toISOString() }).eq('id', row.id);
+      return;
+    }
+    // Tell the server this key is in use NOW, so senders prefer it over stale
+    // rows left by old installs. At most once every 6 hours.
+    if (!row.last_seen_at || Date.now() - new Date(row.last_seen_at).getTime() > LAST_SEEN_REFRESH_MS) {
+      await supabase.from('device_keys').update({ last_seen_at: new Date().toISOString() }).eq('id', row.id);
     }
     return;
   }

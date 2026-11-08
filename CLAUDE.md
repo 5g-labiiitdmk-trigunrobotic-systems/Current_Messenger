@@ -109,7 +109,7 @@ Details and test results for each are in `docs/WORK_LOG.md` section 4.
 
 ### Database (Supabase project vwwedjketyuyhqbrqnvl)
 Applied 2026-11-01, in this order: 0006, 0007, 0008, 0009, 0010, 0011, 0012, 0013,
-0015, 0016. **0017 (issue 44, `device_keys.last_seen_at`) is written but NOT applied yet: apply before build 10.** (0001–0005 were applied earlier; `0014` is intentionally the held file in
+0015, 0016. **0017 (`device_keys.last_seen_at`) and 0018 (weekly retire of stale device keys), both issue 44, are written but NOT applied yet: 0017 before build 10, 0018 after 0017.** (0001–0005 were applied earlier; `0014` is intentionally the held file in
 `supabase/pending/`.) pg_cron is enabled and job `purge-message-transfer-log` runs daily
 03:15 UTC. The Supabase migration history only lists migrations applied through the
 connector (from 0006 on; names without the number prefix quirks).
@@ -122,7 +122,7 @@ executable via the API (they cannot run directly) and the latter has no fixed
 Not stored: any phone numbers (0 of 133 users have one); 133 users, all with email.
 
 ### Issue 44 (branch `fix/issue-44-stale-device-keys`, not merged)
-"[unable to decrypt]" caused by 30-45 stale `device_keys` rows per test account; the app only looked at the newest 8 (receive) / 4 (send) by created_at. Fix: `last_seen_at`, newest-seen ordering, trusted use of the key a message names. Held: `supabase/pending/0018_deactivate_stale_device_keys.sql` (run only after build 10 is the only build in use). Use freshly created accounts for Apple demo accounts and the Simulator recording.
+"[unable to decrypt]" caused by 30-45 stale `device_keys` rows per test account; the app only looked at the newest 8 (receive) / 4 (send) by created_at. Fix: `last_seen_at`, newest-seen ordering, trusted use of the key a message names. Migration 0018 retires keys outside the newest 8 that are unseen for 30 days (weekly pg_cron); safe for old builds; build 10 re-activates a retired key it is using. Use freshly created accounts for Apple demo accounts and the Simulator recording.
 
 ### Apple Guideline 2.1 reply (in progress, 2026-11-08)
 Recording made in the iOS Simulator: EAS profile `ios-simulator` (needs `"environment": "production"` so the Supabase/relay variables are baked in; fixed on branch `fix/ios-simulator-env`, commit 7d7ee9d, check whether merged). Simulator limits: no calls, camera, push. Network note: Android login "Unable to resolve host" on a phone was a DNS/network problem on that phone, not an app bug.
