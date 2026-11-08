@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { relayClient } from '../lib/relayClient';
 import { decryptPayload, type KeyPairB64 } from '../lib/crypto';
-import { getOrCreateDeviceKeyPair, fetchActivePublicKeysWithRetry, encryptForUser } from '../lib/keystore';
+import { getOrCreateDeviceKeyPair, resolveSenderKeys, encryptForUser } from '../lib/keystore';
 import { loadRecentThreads, loadEarlierMessages, loadMessageById, loadPinned, saveMessage, renameMessageId, setPinned, deleteThreadLocal, deleteMessageRow } from '../lib/localDb';
 import type { ClientEvent, MessageKind, ServerEvent, EncryptedPayload } from '../types/relay';
 import { useAuthStore } from './authStore';
@@ -331,7 +331,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         // encrypted with an older key, and picking only "the newest" was the
         // root cause of "[unable to decrypt]" — see decryptPayload in
         // crypto.ts for the order keys are tried in.
-        const senderKeys = await fetchActivePublicKeysWithRetry(event.from);
+        const senderKeys = await resolveSenderKeys(event.from, event.payload?.senderPublicKey);
         let text: string | undefined;
         let richMeta: Record<string, unknown> | undefined;
         const decrypted = senderKeys.length > 0 && kp ? decryptPayload(event.payload, senderKeys, kp) : null;

@@ -19,9 +19,9 @@ what is still open). Times are IST.
 | Google Play | Live in India, v1.0.1 (does **not** have the app fixes). Build 8 for Android still to be made. |
 | App Store | Build 7 in TestFlight, **not submitted**. Build 8 (iOS) was built on EAS on 2026-11-01 from `main` at `741dbb6`; submit to TestFlight is the next step; then the iPhone screen recording and the reply to Apple's Guideline 2.1 request. |
 | Relay (Render) | Live on `main` with all relay fixes (including 9 and 16). Verified: start-up log shows groups restored from the database. Free plan, sleeps when idle. |
-| Database (Supabase) | Migrations 0006 to 0013, 0015 and 0016 applied on 2026-11-01. `supabase/pending/0014_users_restrict_read.sql` is HELD (see issue 2). |
+| Database (Supabase) | Migrations 0006 to 0013, 0015 and 0016 applied on 2026-11-01. **0017 (issue 44) is NOT applied yet**: apply before build 10 goes out. `supabase/pending/0014_users_restrict_read.sql` is HELD (see issue 2). |
 | `main` branch | Every bug in the register is fixed and merged, except the held issue 2 step 2, the Android permission trimming (analysed, unchanged) and issue 40 (product limit). |
-| Build 8 | The first iOS build 8 (2026-11-01, `main` `741dbb6`) was rejected by Apple (ITMS-90592, see log 2026-11-02); the fix is in `main` (`c738f26`). iOS must be rebuilt (becomes build 9). Android not started. EAS numbers the build itself. |
+| Build 8/9 | The first iOS build 8 (2026-11-01) was rejected by Apple (ITMS-90592); the fix is in `main` (`c738f26`). iOS **build 9** was uploaded and shows **Complete** in TestFlight (2026-11-04). Android not started. EAS numbers the build itself. Apple's Guideline 2.1 reply is in progress: the screen recording is being made on the iOS Simulator (the TestFlight tester invite loops at Apple sign-in). Issue 44 (key pile-up) is fixed on a branch and ships with **build 10**. |
 
 ---
 
@@ -47,6 +47,7 @@ Severity: C = critical, H = high, M = medium, L = low. Where = DB / relay / app 
 | 26 | Local chat database deleted on any open error (disk full, locked, I/O), losing all history | app | branch `fix/issue-26-db-open-wipe` | In `main`, needs build 8 |
 | 21 | Audio session left in recording mode after a voice note (earpiece / low volume afterwards) | app | branch `fix/issue-21-audio-mode` | In `main`, needs build 8 |
 | 42 | Notifications went to a phone the account had left (one push token per account) | app + DB + relay | branch `fix/issue-42-device-push-tokens` | In `main`; run migration 0008 in Supabase; needs build 8 |
+| 44 | "[unable to decrypt]" when a device's key is older than the newest few of many stale `device_keys` rows (30 to 45 per test account) | app + DB | branch `fix/issue-44-stale-device-keys` | In `main`; migrations 0017 and 0018 applied; app part ships with build 10 |
 | 1 | `contact_requests` RLS: a user could insert an already-approved request, or approve their own pending request, or rewrite its parties | DB | branch `fix/issue-1-contact-rls` (migration 0009) | In `main`; run migration 0009 in Supabase; no build needed |
 | 8 (email part) | Users could store `email_verified = true` without confirming their email | DB | branch `fix/issue-8-email-verified` (migration 0010) | In `main`; run migration 0010 in Supabase; no build needed |
 | 17 | Transfer log (who messaged whom, when, size) kept forever | DB | branch `fix/issue-17-transfer-log` (migration 0011) | In `main`; run migration in Supabase; no build needed |
@@ -482,7 +483,22 @@ Severity: C = critical, H = high, M = medium, L = low. Where = DB / relay / app 
 - **Cause (most likely):** `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY` and `EXPO_PUBLIC_RELAY_WS_URL` exist only as EAS **production** variables. The `ios-simulator` profile had no `environment`, so those values were not baked into the build.
 - **Fix:** `app/eas.json`: `"environment": "production"` on the `ios-simulator` profile. The Simulator build must be rebuilt.
 - **Not tested here:** needs a new EAS Simulator build. The fix is a config line only; no app code changed.
-- **Shipped:** branch `fix/ios-simulator-env`, not merged.
+- **Shipped:** merged to `main` (2026-11-08).
+
+### 2026-11-08: Issue 44 — "[unable to decrypt]" from stale device keys (branch `fix/issue-44-stale-device-keys`)
+- **Seen:** in the iOS Simulator (account `5glabiiitdmk`), a message from the other test account showed "[unable to decrypt]" even after fresh messages. A read-only look at the live `device_keys` table showed **30** active keys for that account and **45** for `husenbashasompur294` (nothing ever deactivates a key; every reinstall/rebuild adds one). The Simulator's own key did not change across the reinstall (iOS keeps Keychain items), so the receiving key was fine.
+- **Root cause (code):** `decryptPayload` only uses the sender key named in a message if that key is in the sender's newest 8 keys, and sending encrypts only to the recipient's newest 4 keys by `created_at`. A real device whose key is older than a few newer test installs becomes unreadable. A normal one-phone user is not affected; anyone who reinstalls several times or has several devices can be. This was found by reading the code and the table; the exact key behind the one Simulator message was not identified.
+- **Changes:**
+  - `supabase/migrations/0017_device_keys_last_seen.sql`: new `last_seen_at` (back-filled from `created_at`, so old builds see the same order).
+  - `app/src/lib/keystore.ts`: `publishPublicKey` refreshes `last_seen_at` (at most every 6 h); `fetchActivePublicKeys` orders newest-seen first and falls back to `created_at` if the column is missing; new `isActiveKeyOf` and `resolveSenderKeys` (the key a message names is used even when outside the recent list, but only after the server confirms it is an active key of that sender, so a forged name is ignored).
+  - `app/src/state/chatStore.ts`: uses `resolveSenderKeys`.
+  - `supabase/migrations/0018_retire_stale_device_keys.sql` (part 2, nothing ever retired a key): function `retire_stale_device_keys(keep_newest 8, unseen_for 30 days)` sets `is_active = false` (rows are kept, undoable) on keys that are BOTH outside the user's 8 newest by `created_at` AND unseen for 30 days; pg_cron job `retire-stale-device-keys` runs it weekly (Sunday 03:30 UTC). Safe for old builds because they only ever use a user's newest 8 keys (receive) / 4 (send), so keys outside the newest 8 are already unused by them. Expected first run on live data: about 22 rows on `5glabiiitdmk` and 37 on `husenbashasompur294` (plus any other users over 8 keys).
+  - `keystore.ts` `publishPublicKey`: if this device's key was retired, it is switched back on at the next app start (self-heal, build 10).
+- **Tested (app 15/15, real keystore.ts and crypto.ts with an in-memory Supabase stand-in; SQL 11/11 on Postgres via pglite, pg_cron absent so scheduling was skipped with a notice and is not tested):** sender with 12 keys whose real key is the 10th newest: old code cannot decrypt, new code can; a forged sender key from another user is not trusted; a deactivated key is not accepted; recently seen but old-created recipient key: old code does not encrypt to it, new code does; works when the column is missing; refresh happens once per 6 h with no duplicate rows; a retired key of the running device is reactivated. SQL: 30 keys become 8 active, users with 8 or fewer untouched, an old key still in use survives, keys newer than 30 days survive, second run changes nothing, unsafe arguments rejected. App typecheck clean. Not tested on a phone.
+- **Limits:** photos/voice over 64 KB still go to the newest recipient device only (issue 4 limit); messages already sent unreadable stay unreadable; the fix reaches people only with build 10.
+- **Do before recording/Apple demo:** use freshly created accounts (one key each) for the Simulator recording and for Apple's demo accounts, so a reviewer cannot hit this.
+- **Applied in Supabase (2026-11-08, via the connector, recorded here because it is not in git):** `0017` (261 rows back-filled, last_seen_at = created_at) and `0018` (function created; pg_cron job `retire-stale-device-keys`, `30 3 * * 0`, active). The cleanup has **not been run by hand**; the first scheduled run is the next Sunday 03:30 UTC (Nov 15).
+- **Shipped:** merged to `main` (2026-11-08). The app part needs **build 10**; the database part is already live and harmless to older builds.
 
 ---
 
