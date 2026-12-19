@@ -32,6 +32,7 @@ import { useCallStore } from '../src/state/callStore';
 import { useGroupCallStore } from '../src/state/groupCallStore';
 import { useChatSessionStore } from '../src/state/chatSessionStore';
 import { AppLockGate } from '../src/components/AppLockGate';
+import { SimBindingGate } from '../src/components/SimBindingGate';
 import { AppAlertHost } from '../src/components/AppAlertHost';
 import { ActiveCallBanner } from '../src/components/ActiveCallBanner';
 import { GroupActiveCallBanner } from '../src/components/GroupActiveCallBanner';
@@ -161,48 +162,50 @@ export default function RootLayout() {
         <View style={{ flex: 1, backgroundColor: '#141416' }}>
           <StatusBar style={mode === 'light' ? 'dark' : 'light'} />
           <AppLockGate>
-            <Stack screenOptions={{ headerShown: false, animation: 'fade_from_bottom' }}>
-              <Stack.Screen name="index" />
-              <Stack.Screen name="(auth)" />
-              {/* Entered via router.replace() from index.tsx (returning
-                  session) and finish-setup.tsx (fresh signup) — every path
-                  into the main app tears down the previous screen while
-                  animating this one in, which is the exact "replace +
-                  fade_from_bottom" combination react-native-screens has
-                  known Android issues with (a stale native fragment
-                  snapshot of the screen being replaced can linger behind
-                  the incoming one). No animation needed for a one-time
-                  "you're in" transition anyway — overriding the inherited
-                  global default rather than changing it everywhere, since
-                  this is the specific transition the reported ghost
-                  rectangle lines up with. */}
-              <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
-              <Stack.Screen name="chat/[id]" options={{ animation: 'slide_from_right' }} />
-              <Stack.Screen name="group-chat/[id]" options={{ animation: 'slide_from_right' }} />
-              <Stack.Screen name="group-info/[id]" options={{ animation: 'slide_from_right' }} />
-              <Stack.Screen name="incoming-call" options={{ presentation: 'fullScreenModal' }} />
-              <Stack.Screen name="call/[id]" options={{ presentation: 'fullScreenModal', gestureEnabled: false }} />
-              <Stack.Screen name="incoming-group-call" options={{ presentation: 'fullScreenModal' }} />
-              <Stack.Screen name="call/group/[groupId]" options={{ presentation: 'fullScreenModal', gestureEnabled: false }} />
-              <Stack.Screen name="new-group" options={{ animation: 'slide_from_right' }} />
-              <Stack.Screen name="privacy" options={{ animation: 'slide_from_right' }} />
-              <Stack.Screen name="settings" options={{ animation: 'slide_from_right' }} />
-              <Stack.Screen name="help" options={{ animation: 'slide_from_right' }} />
-              <Stack.Screen name="legal" options={{ animation: 'slide_from_right' }} />
-              <Stack.Screen name="qr" options={{ animation: 'slide_from_right' }} />
-              <Stack.Screen name="lab/index" options={{ animation: 'slide_from_right' }} />
-              <Stack.Screen name="lab/[key]" options={{ animation: 'slide_from_right' }} />
-              <Stack.Screen name="auth-redirect" options={{ animation: 'fade' }} />
-              {/* Phone/OTP verification — built, NOT wired into the live
-                  signup/login flow (see phone-auth/entry.tsx's own doc
-                  comment and docs/SETUP.md's "Phone/OTP verification"
-                  section). Registered here only so these two screens get
-                  the same slide-in transition every other utility screen
-                  above does when navigated to directly for testing —
-                  nothing in the app links to either route yet. */}
-              <Stack.Screen name="phone-auth/entry" options={{ animation: 'slide_from_right' }} />
-              <Stack.Screen name="phone-auth/verify" options={{ animation: 'slide_from_right' }} />
-            </Stack>
+            <SimBindingGate>
+              <Stack screenOptions={{ headerShown: false, animation: 'fade_from_bottom' }}>
+                <Stack.Screen name="index" />
+                <Stack.Screen name="(auth)" />
+                {/* Entered via router.replace() from index.tsx (returning
+                    session) and finish-setup.tsx (fresh signup) — every path
+                    into the main app tears down the previous screen while
+                    animating this one in, which is the exact "replace +
+                    fade_from_bottom" combination react-native-screens has
+                    known Android issues with (a stale native fragment
+                    snapshot of the screen being replaced can linger behind
+                    the incoming one). No animation needed for a one-time
+                    "you're in" transition anyway — overriding the inherited
+                    global default rather than changing it everywhere, since
+                    this is the specific transition the reported ghost
+                    rectangle lines up with. */}
+                <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
+                <Stack.Screen name="chat/[id]" options={{ animation: 'slide_from_right' }} />
+                <Stack.Screen name="group-chat/[id]" options={{ animation: 'slide_from_right' }} />
+                <Stack.Screen name="group-info/[id]" options={{ animation: 'slide_from_right' }} />
+                <Stack.Screen name="incoming-call" options={{ presentation: 'fullScreenModal' }} />
+                <Stack.Screen name="call/[id]" options={{ presentation: 'fullScreenModal', gestureEnabled: false }} />
+                <Stack.Screen name="incoming-group-call" options={{ presentation: 'fullScreenModal' }} />
+                <Stack.Screen name="call/group/[groupId]" options={{ presentation: 'fullScreenModal', gestureEnabled: false }} />
+                <Stack.Screen name="new-group" options={{ animation: 'slide_from_right' }} />
+                <Stack.Screen name="privacy" options={{ animation: 'slide_from_right' }} />
+                <Stack.Screen name="settings" options={{ animation: 'slide_from_right' }} />
+                <Stack.Screen name="help" options={{ animation: 'slide_from_right' }} />
+                <Stack.Screen name="legal" options={{ animation: 'slide_from_right' }} />
+                <Stack.Screen name="qr" options={{ animation: 'slide_from_right' }} />
+                <Stack.Screen name="lab/index" options={{ animation: 'slide_from_right' }} />
+                <Stack.Screen name="lab/[key]" options={{ animation: 'slide_from_right' }} />
+                <Stack.Screen name="auth-redirect" options={{ animation: 'fade' }} />
+                {/* Phone/OTP verification — built, NOT wired into the live
+                    signup/login flow (see phone-auth/entry.tsx's own doc
+                    comment and docs/SETUP.md's "Phone/OTP verification"
+                    section). Registered here only so these two screens get
+                    the same slide-in transition every other utility screen
+                    above does when navigated to directly for testing —
+                    nothing in the app links to either route yet. */}
+                <Stack.Screen name="phone-auth/entry" options={{ animation: 'slide_from_right' }} />
+                <Stack.Screen name="phone-auth/verify" options={{ animation: 'slide_from_right' }} />
+              </Stack>
+            </SimBindingGate>
           </AppLockGate>
           <ActiveCallBanner />
           <GroupActiveCallBanner />
