@@ -48,7 +48,7 @@ Severity: C = critical, H = high, M = medium, L = low. Where = DB / relay / app 
 | 21 | Audio session left in recording mode after a voice note (earpiece / low volume afterwards) | app | branch `fix/issue-21-audio-mode` | In `main`, needs build 8 |
 | 42 | Notifications went to a phone the account had left (one push token per account) | app + DB + relay | branch `fix/issue-42-device-push-tokens` | In `main`; run migration 0008 in Supabase; needs build 8 |
 | 44 | "[unable to decrypt]" when a device's key is older than the newest few of many stale `device_keys` rows (30 to 45 per test account) | app + DB | branch `fix/issue-44-stale-device-keys` | In `main`; migrations 0017 and 0018 applied; app part ships with build 10 |
-| 46 | SIM binding (DoT directions): app must check the bound SIM is still in the phone. Android part | app | branch `fix/issue-46-android-sim-binding` (local, NOT pushed) | Built and tested off-device; Kotlin not compiled yet (needs an EAS build); not merged; iPhone part still to do |
+| 46 | SIM binding (DoT directions): app must check the bound SIM is still in the phone. Android part | app | branch `fix/issue-46-android-sim-binding` (pushed, not merged) | Built and tested off-device; Kotlin not compiled yet (needs an EAS build); not merged; iPhone part still to do |
 | 1 | `contact_requests` RLS: a user could insert an already-approved request, or approve their own pending request, or rewrite its parties | DB | branch `fix/issue-1-contact-rls` (migration 0009) | In `main`; run migration 0009 in Supabase; no build needed |
 | 8 (email part) | Users could store `email_verified = true` without confirming their email | DB | branch `fix/issue-8-email-verified` (migration 0010) | In `main`; run migration 0010 in Supabase; no build needed |
 | 17 | Transfer log (who messaged whom, when, size) kept forever | DB | branch `fix/issue-17-transfer-log` (migration 0011) | In `main`; run migration in Supabase; no build needed |
@@ -508,7 +508,7 @@ Severity: C = critical, H = high, M = medium, L = low. Where = DB / relay / app 
 
 ---
 
-### 2026-12-20: Issue 46 — SIM binding, Android part (branch `fix/issue-46-android-sim-binding`, local only, not pushed)
+### 2026-12-20: Issue 46 — SIM binding, Android part (branch `fix/issue-46-android-sim-binding`, pushed 2026-12-20, not merged)
 Why: Current is named in DoT's SIM-binding directions (effective 1 Jan 2027). The app must check, at least every 24 hours, that the SIM it was set up with is still in the phone. This is the Android part; iPhone needs Apple's entitlement first.
 
 How it works:
