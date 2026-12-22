@@ -6,6 +6,7 @@ import { useTheme } from '../theme/useTheme';
 import { fontFamilies } from '../theme/tokens';
 import { useAuthStore } from '../state/authStore';
 import { requestSimPermission, runSimCheck } from '../lib/simBinding';
+import { createSerialRunner } from '../lib/serialRunner';
 import { type Decision, failMessage } from '../lib/simBindingLogic';
 
 /**
@@ -37,24 +38,25 @@ export function SimBindingGate({ children }: { children: React.ReactNode }) {
   // "Not now" hides the warning until the next check, not for the rest of
   // the grace period, so the user keeps being reminded.
   const [dismissed, setDismissed] = useState(false);
-  const checking = useRef(false);
   const userIdRef = useRef(userId);
   userIdRef.current = userId;
 
-  const check = useCallback(async () => {
-    if (checking.current) return;
-    checking.current = true;
-    try {
+  // One check at a time, but a check asked for while another is running
+  // is run straight after it instead of being dropped (see serialRunner.ts
+  // for the cold-start bug this fixes). The runner is created once.
+  const runnerRef = useRef<(() => Promise<void>) | null>(null);
+  if (!runnerRef.current) {
+    runnerRef.current = createSerialRunner(async () => {
       const id = userIdRef.current;
       const result = await runSimCheck(id);
-      // Ignore a result for an account that signed out mid-check.
+      // If the account changed during the check, skip this result; the
+      // change itself asked for a new check, which runs next.
       if (userIdRef.current !== id) return;
       setDecision(result);
       setDismissed(false);
-    } finally {
-      checking.current = false;
-    }
-  }, []);
+    });
+  }
+  const check = useCallback(() => runnerRef.current!(), []);
 
   useEffect(() => {
     check();
