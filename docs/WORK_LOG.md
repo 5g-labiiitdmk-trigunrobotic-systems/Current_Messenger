@@ -529,7 +529,7 @@ Real-phone test of build 13 (OnePlus Nord 2T, Android 14, internal testing): the
 Cause (code bug, not the phone): `SimBindingGate` ignored a check request while another was running. On a cold start a check began before the saved sign-in loaded (no user, did nothing); the sign-in then loaded and asked for a check, which was dropped; the first result was discarded because the user had changed. So no check ran after reopening.
 Fix: new `app/src/lib/serialRunner.ts` (one run at a time; a request during a run causes exactly one more run afterwards); `SimBindingGate.tsx` uses it.
 Tested (scratchpad): 6 new tests incl. old-vs-new replay of the cold start (old: no decision; new: "no SIM" for the signed-in user), burst of requests = one extra run, never two at once, a failed run does not block later ones. All 30 issue-46 tests pass; `npx tsc --noEmit` clean.
-EAS Android build 14 (versionCode 14, from 26156a2) finished 2026-12-22. Repeat of checklist #25 pending.
+EAS Android build 14 (versionCode 14, from 26156a2) finished 2026-12-22. Real-phone re-test via Play internal testing on 2026-12-22: Husenbasha reports it working (cold start with SIM removed now shows the screen). Being promoted to Play Production.
 
 ## 5. Real-phone checks before releasing build 8
 
