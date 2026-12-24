@@ -8,6 +8,7 @@ import { deleteLocalAccountData } from '../lib/localDb';
 import { relayClient } from '../lib/relayClient';
 import { registerForPushNotifications, clearPushToken } from '../lib/push';
 import { normalizeUsername, usernameFormatError, isUsernameTaken } from '../lib/username';
+import { clearBinding } from '../lib/simBinding';
 
 // FILE PURPOSE: The zustand store owning the Supabase auth session +
 // profile row, and the glue that wires a signed-in session into the rest
@@ -199,6 +200,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // this device (see clearPushToken). Needs the still-valid session.
     const userId = get().session?.user.id;
     if (userId) await clearPushToken(userId);
+    // SIM binding (issue 46): forget this account's bound SIM on this phone.
+    // Signing in again needs the password, and that sign-in binds whatever
+    // SIM is in the phone then. This is the only way to move to a new SIM.
+    if (userId) await clearBinding(userId);
     relayClient.disconnect();
     await supabase.auth.signOut();
     // Setting session to null also fires every store's auth subscription
@@ -235,6 +240,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     relayClient.disconnect();
     await deleteLocalAccountData(userId);
     await deleteDeviceKeyPair(userId);
+    await clearBinding(userId);
     // The user no longer exists server-side, so only end the LOCAL session.
     await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
     set({ session: null, profile: null, needsProfileSetup: false });

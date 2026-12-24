@@ -1,0 +1,16 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+// Local-only module, never published to Maven. Same reasoning as
+// modules/pip-controller/android/build.gradle: canBePublished = false
+// stops the Expo gradle plugin from requiring a versionName that this
+// module has no use for.
+expoModule {
+  canBePublished = false
+}
+
+android {
+  namespace "expo.modules.simbinding"
+}

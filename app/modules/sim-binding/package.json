@@ -1,0 +1,7 @@
+{
+  "name": "sim-binding",
+  "version": "1.0.0",
+  "description": "Local Expo module: reads which SIM cards are in the phone, so the app can check that the SIM it was bound to is still present (issue 46). Android only; see expo-module.config.json.",
+  "main": "index.ts",
+  "private": true
+}

@@ -48,6 +48,7 @@ Severity: C = critical, H = high, M = medium, L = low. Where = DB / relay / app 
 | 21 | Audio session left in recording mode after a voice note (earpiece / low volume afterwards) | app | branch `fix/issue-21-audio-mode` | In `main`, needs build 8 |
 | 42 | Notifications went to a phone the account had left (one push token per account) | app + DB + relay | branch `fix/issue-42-device-push-tokens` | In `main`; run migration 0008 in Supabase; needs build 8 |
 | 44 | "[unable to decrypt]" when a device's key is older than the newest few of many stale `device_keys` rows (30 to 45 per test account) | app + DB | branch `fix/issue-44-stale-device-keys` | In `main`; migrations 0017 and 0018 applied; app part ships with build 10 |
+| 46 | SIM binding (DoT directions): app must check the bound SIM is still in the phone. Android part | app | branch `fix/issue-46-android-sim-binding` (pushed, not merged) | Built and tested off-device; Kotlin compiled in EAS Android build 13; real-phone test pending; not merged; iPhone part still to do |
 | 1 | `contact_requests` RLS: a user could insert an already-approved request, or approve their own pending request, or rewrite its parties | DB | branch `fix/issue-1-contact-rls` (migration 0009) | In `main`; run migration 0009 in Supabase; no build needed |
 | 8 (email part) | Users could store `email_verified = true` without confirming their email | DB | branch `fix/issue-8-email-verified` (migration 0010) | In `main`; run migration 0010 in Supabase; no build needed |
 | 17 | Transfer log (who messaged whom, when, size) kept forever | DB | branch `fix/issue-17-transfer-log` (migration 0011) | In `main`; run migration in Supabase; no build needed |
@@ -507,6 +508,29 @@ Severity: C = critical, H = high, M = medium, L = low. Where = DB / relay / app 
 
 ---
 
+### 2026-12-20: Issue 46 — SIM binding, Android part (branch `fix/issue-46-android-sim-binding`, pushed 2026-12-20, not merged)
+Why: Current is named in DoT's SIM-binding directions (effective 1 Jan 2027). The app must check, at least every 24 hours, that the SIM it was set up with is still in the phone. This is the Android part; iPhone needs Apple's entitlement first.
+
+How it works:
+- `app/modules/sim-binding/` (new local Expo module, Android only, Kotlin): reports which SIMs are in the phone (subscription id, slot, carrier id, MCC/MNC, default flag) and whether READ_PHONE_STATE is granted. It makes no decisions. Android 10+ hides the SIM serial (ICCID) from normal apps, so the subscription id (Android's stable per-SIM id) is used instead.
+- `app/src/lib/simBindingLogic.ts` (new, pure, all the rules): fingerprint = SHA-256 of `v1|userId|subscriptionId|carrierId|mcc-mnc` (slot left out so moving the SIM between slots is fine; userId mixed in so hashes differ per account). First check binds the default SIM. Later checks: bound SIM in either slot = ok; no SIM, different SIM or permission switched off = failing. A 7-day grace period (counted from the first failure, not reset by reopening) shows a warning with "Not now"; after it the app is paused (mode `enforce`; `warn` and `off` modes exist as switches).
+- `app/src/lib/simBinding.ts` (new): reads the module, hashes, keeps one record per account in expo-secure-store (Android Keystore). Only the hash is stored, nothing leaves the phone, no network.
+- `app/src/components/SimBindingGate.tsx` (new), mounted in `app/app/_layout.tsx` inside AppLockGate: checks at start-up, after sign-in, on every return to the front and hourly while open; shows the screen as an overlay (navigation is kept).
+- `app/src/state/authStore.ts`: sign-out and account deletion clear this account's binding. Moving to a new SIM = sign in again (needs the password), which binds the SIM in the phone then.
+- `app/app.json`: adds `android.permission.READ_PHONE_STATE` (runtime permission, asked with an explanation screen).
+
+Tested (scratchpad harness, not in repo): 24 node tests. 15 on the rules (bind, ok across slots and dual SIM, different SIM, removed SIM, permission off, grace not reset, blocked at exactly 7 days, warn mode never blocks, other account's binding never matches, junk records, old-vs-new: main accepts a different SIM, the fix does not). 8 on the device layer with mocked native module, SecureStore and crypto (stores only a 64-hex hash; swap, block, sign-out, rebind; native error and failed write never crash; "don't ask again" opens Settings). 1 on iPhone (skipped, nothing stored). Mutation check: breaking five rules on purpose made 2 to 5 tests fail each. `npx tsc --noEmit` clean.
+Not tested at first: the Kotlin could not be compiled in the workspace. 2026-12-22: EAS Android build 13 (versionCode 13, from c93b190) compiled `:sim-binding:compileReleaseKotlin` and finished with BUILD SUCCESSFUL, no warnings on SimBindingModule.kt. No real-phone run yet.
+
+Still open: real-phone checks (section 5, #25); Play Console Data safety may need "device or other IDs" reviewed (nothing is collected or shared, but the permission is new); server-side enforcement (relay refuses stale checks) not done; iPhone part (Apple entitlement request, iOS 27 plan-status hint, SMS fallback); phone-number verification for full DoT compliance. Needs a new build; no OTA.
+
+### 2026-12-22: Issue 46 follow-up — SIM check never ran after reopening the app (found on a real phone)
+Real-phone test of build 13 (OnePlus Nord 2T, Android 14, internal testing): the permission screen appeared and binding worked, but after removing the SIM and fully reopening the app, no screen appeared (phone showed "No SIM").
+Cause (code bug, not the phone): `SimBindingGate` ignored a check request while another was running. On a cold start a check began before the saved sign-in loaded (no user, did nothing); the sign-in then loaded and asked for a check, which was dropped; the first result was discarded because the user had changed. So no check ran after reopening.
+Fix: new `app/src/lib/serialRunner.ts` (one run at a time; a request during a run causes exactly one more run afterwards); `SimBindingGate.tsx` uses it.
+Tested (scratchpad): 6 new tests incl. old-vs-new replay of the cold start (old: no decision; new: "no SIM" for the signed-in user), burst of requests = one extra run, never two at once, a failed run does not block later ones. All 30 issue-46 tests pass; `npx tsc --noEmit` clean.
+EAS Android build 14 (versionCode 14, from 26156a2) finished 2026-12-22. Real-phone re-test via Play internal testing on 2026-12-22: Husenbasha reports it working (cold start with SIM removed now shows the screen). Being promoted to Play Production.
+
 ## 5. Real-phone checks before releasing build 8
 
 1. Sign up, log out, log back in by username and by email.
@@ -544,3 +568,5 @@ Severity: C = critical, H = high, M = medium, L = low. Where = DB / relay / app 
 23. Create a group of three and send a message. In Render press Manual Deploy (restart) and wait for it to come up: all three phones still list the group within a few seconds of reconnecting and keep sending in it.
 
 24. After migration 0013 is applied and build 8 is installed: log in with a username (not email); search for a person by part of their username (2+ characters); change username to a taken one (refused); open Calls with an entry from someone no longer a contact (shows their name); Settings > Privacy shows blocked people by name.
+
+25. (Issue 46, Android SIM binding, needs the new build.) Fresh install, sign in: you are asked to allow the SIM check; allow it and the app opens. Remove the SIM and reopen: 'No SIM found' with Not now. Put it back and tap Check again: gone. Swap in another SIM: 'Different SIM'; tap Sign in again with this SIM, sign in with the password: no screen. Deny the permission: warning with Not now. Dual-SIM phone: move the SIM to the other slot: no screen. To test the 7-day block, set the phone date 8 days ahead: the screen has no Not now.
