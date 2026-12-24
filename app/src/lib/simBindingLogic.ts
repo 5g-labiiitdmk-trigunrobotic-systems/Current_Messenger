@@ -67,7 +67,14 @@ export const GRACE_MS = 7 * 24 * 60 * 60 * 1000;
  * this constant is only used to report whether we are overdue. */
 export const MAX_CHECK_GAP_MS = 24 * 60 * 60 * 1000;
 
-export type FailReason = 'no_permission' | 'no_sim' | 'different_sim';
+export type FailReason =
+  | 'no_permission'
+  | 'no_sim'
+  | 'different_sim'
+  // iPhone only (issue 47):
+  | 'needs_phone' // no phone number entered yet
+  | 'number_unchecked' // Apple says checks are not available for this number
+  | 'no_plan'; // Apple sees no active plan for the number on this iPhone
 
 export type Decision =
   /** Nothing to do (unsupported device, mode off, or not signed in). */
@@ -77,7 +84,10 @@ export type Decision =
   /** The bound SIM is in the phone. */
   | { kind: 'ok' }
   /** Something is wrong. blocked = grace period over (enforce mode only). */
-  | { kind: 'failing'; reason: FailReason; failingSince: number; graceEndsAt: number; blocked: boolean };
+  | { kind: 'failing'; reason: FailReason; failingSince: number; graceEndsAt: number; blocked: boolean }
+  /** iPhone on iOS 26 or older: Apple's check does not exist there.
+   * Husenbasha's decision: tell the user, never block. */
+  | { kind: 'notice'; reason: 'old_ios' };
 
 /**
  * The text that gets hashed for one SIM. Why each part:
@@ -159,6 +169,8 @@ export function nextRecord(record: BindingRecord | null, decision: Decision, now
       return { ...base, lastOkAt: now, failingSince: null };
     case 'failing':
       return { ...base, failingSince: decision.failingSince };
+    case 'notice':
+      return null;
   }
 }
 
@@ -202,5 +214,145 @@ export function failMessage(reason: FailReason): { title: string; body: string }
         title: 'Different SIM',
         body: 'This phone has a different SIM from the one Current was set up with. Put the original SIM back, or sign in again to use Current with this SIM.',
       };
+    case 'needs_phone':
+      return {
+        title: 'Add your mobile number',
+        body: 'Indian rules ask messaging apps to check that your SIM is in this phone. Enter the number of the SIM in this iPhone. It stays on this phone and is not sent to Current\'s servers.',
+      };
+    case 'number_unchecked':
+      return {
+        title: 'Number can\'t be checked',
+        body: 'This iPhone can\'t check that number. Make sure it is the number of the SIM in this iPhone, or sign in again to enter a different number.',
+      };
+    case 'no_plan':
+      return {
+        title: 'SIM not found',
+        body: 'This iPhone doesn\'t seem to have an active plan for your registered number. Put that SIM back in and make sure mobile service is on, or sign in again to use a different number.',
+      };
   }
+}
+
+export function noticeMessage(): { title: string; body: string } {
+  return {
+    title: 'Update iOS to finish the SIM check',
+    body: 'Indian rules ask messaging apps to check that your SIM is in this phone. On iPhone this needs iOS 27 or later. Update iOS when you can; you can keep using Current meanwhile.',
+  };
+}
+
+// ---------------------------------------------------------------------------
+// iPhone (issue 47)
+//
+// iOS shows apps nothing about the SIM, so there is no fingerprint. Instead,
+// from iOS 27, Apple answers "is there an active cellular plan for THIS
+// NUMBER on this iPhone?" once the user allows it for that number. So on
+// iPhone the binding is to a phone number the user enters once:
+// 1. no number yet  -> ask for it (counts as a problem, with grace)
+// 2. Apple permission not given -> ask (problem, with grace)
+// 3. Apple says active plan for the number -> fine (any confidence: "low"
+//    only means little recent mobile activity, e.g. someone mostly on Wi-Fi)
+// 4. Apple says no active plan -> problem (SIM removed or swapped)
+// Same 7-day grace and pause as Android. iOS 26 and older: notice only.
+// The number is kept on the phone only (Husenbasha's decision). To change
+// it, the user signs in again, as on Android, so a thief cannot simply
+// type in their own number.
+// ---------------------------------------------------------------------------
+
+export type IosAuth = 'authorized' | 'denied' | 'restricted' | 'not_determined' | 'unsupported';
+
+export interface IosHint {
+  available: boolean;
+  highConfidence: boolean;
+}
+
+export interface IosRecord {
+  v: 1;
+  /** E.164, e.g. +919876543210. Kept only in this phone's secure storage. */
+  phone: string | null;
+  boundAt: number | null;
+  lastOkAt: number | null;
+  failingSince: number | null;
+}
+
+export interface IosEvaluateInput {
+  mode: SimBindingMode;
+  signedIn: boolean;
+  planCheckSupported: boolean;
+  record: IosRecord | null;
+  /** Apple's permission for record.phone; null if no number yet. */
+  auth: IosAuth | null;
+  /** Apple's answer; null if not asked (no number or no permission). */
+  hint: IosHint | null;
+  now: number;
+}
+
+export function evaluateIos(input: IosEvaluateInput): Decision {
+  const { mode, signedIn, planCheckSupported, record, auth, hint, now } = input;
+  if (mode === 'off' || !signedIn) return { kind: 'skip' };
+  if (!planCheckSupported) return { kind: 'notice', reason: 'old_ios' };
+
+  const fail = (reason: FailReason): Decision => {
+    const failingSince = record?.failingSince ?? now;
+    const graceEndsAt = failingSince + GRACE_MS;
+    return { kind: 'failing', reason, failingSince, graceEndsAt, blocked: mode === 'enforce' && now >= graceEndsAt };
+  };
+
+  if (!record?.phone) return fail('needs_phone');
+  if (auth === 'restricted') return fail('number_unchecked');
+  if (auth !== 'authorized') return fail('no_permission');
+  if (!hint) return fail('no_permission');
+  return hint.available ? { kind: 'ok' } : fail('no_plan');
+}
+
+export function nextIosRecord(record: IosRecord | null, decision: Decision, now: number): IosRecord | null {
+  const base: IosRecord = record ?? { v: 1, phone: null, boundAt: null, lastOkAt: null, failingSince: null };
+  switch (decision.kind) {
+    case 'ok':
+      return { ...base, boundAt: base.boundAt ?? now, lastOkAt: now, failingSince: null };
+    case 'failing':
+      return { ...base, failingSince: decision.failingSince };
+    default:
+      return null;
+  }
+}
+
+export function parseIosRecord(raw: string | null): IosRecord | null {
+  if (!raw) return null;
+  try {
+    const r = JSON.parse(raw);
+    if (r && r.v === 1 && (typeof r.phone === 'string' || r.phone === null)) {
+      const num = (x: unknown) => (typeof x === 'number' ? x : null);
+      return {
+        v: 1,
+        phone: typeof r.phone === 'string' && isE164(r.phone) ? r.phone : null,
+        boundAt: num(r.boundAt),
+        lastOkAt: num(r.lastOkAt),
+        failingSince: num(r.failingSince),
+      };
+    }
+  } catch {
+    // fall through
+  }
+  return null;
+}
+
+export function isE164(s: string): boolean {
+  return /^\+[1-9]\d{7,14}$/.test(s);
+}
+
+/** Turns what the user typed into E.164, which Apple requires. Most users
+ * are in India, so a plain 10-digit number gets +91. Spaces, dashes and
+ * brackets are ignored; a leading 0 or 91 before 10 digits is accepted.
+ * Returns null if it cannot be a valid number. */
+export function normalizePhone(input: string): string | null {
+  const trimmed = input.trim();
+  const plus = trimmed.startsWith('+');
+  const digits = trimmed.replace(/[^\d]/g, '');
+  let e164: string;
+  if (plus) e164 = `+${digits}`;
+  else if (digits.length === 10) e164 = `+91${digits}`;
+  else if (digits.length === 11 && digits.startsWith('0')) e164 = `+91${digits.slice(1)}`;
+  else if (digits.length === 12 && digits.startsWith('91')) e164 = `+${digits}`;
+  else return null;
+  if (e164.startsWith('+91') && !/^\+91[6-9]\d{9}$/.test(e164)) return null;
+  return isE164(e164) ? e164 : null;
 }

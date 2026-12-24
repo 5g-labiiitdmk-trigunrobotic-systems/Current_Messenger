@@ -5,11 +5,17 @@ import * as SecureStore from 'expo-secure-store';
 import {
   type BindingRecord,
   type Decision,
+  type IosAuth,
+  type IosHint,
+  type IosRecord,
   type SimSnapshot,
   SIM_BINDING_MODE,
   evaluate,
+  evaluateIos,
   fingerprintSource,
+  nextIosRecord,
   nextRecord,
+  parseIosRecord,
   parseRecord,
 } from './simBindingLogic';
 
@@ -20,15 +26,24 @@ import {
  * simBindingLogic.ts what to do. All decisions are in simBindingLogic.ts;
  * this file only does the steps a phone has to do.
  *
- * Android only for now. On iPhone the native module is not linked, so the
- * snapshot says "not supported" and the logic skips the check.
+ * Android: SIM fingerprint (issue 46). iPhone: Apple's plan check for the
+ * user's phone number (issue 47). Each platform has its own record in
+ * secure storage and its own rules in simBindingLogic.ts.
  */
 
-interface NativeSimBinding {
+interface NativeSimBindingAndroid {
   getSnapshot(): SimSnapshot;
 }
 
-const native = Platform.OS === 'android' ? requireOptionalNativeModule<NativeSimBinding>('SimBinding') : null;
+interface NativeSimBindingIos {
+  isPlanCheckSupported(): boolean;
+  requestPlanAuthorization(phone: string): Promise<IosAuth>;
+  getPlanAuthorization(phone: string): Promise<IosAuth>;
+  getPlanHint(phone: string): Promise<IosHint>;
+}
+
+const native = Platform.OS === 'android' ? requireOptionalNativeModule<NativeSimBindingAndroid>('SimBinding') : null;
+const nativeIos = Platform.OS === 'ios' ? requireOptionalNativeModule<NativeSimBindingIos>('SimBinding') : null;
 
 const UNSUPPORTED: SimSnapshot = { supported: false, permissionGranted: false, simPresent: false, subscriptions: [] };
 
@@ -36,6 +51,10 @@ const UNSUPPORTED: SimSnapshot = { supported: false, permissionGranted: false, s
  * Keystore) is used so the record cannot simply be edited to fake a match. */
 function storageKey(userId: string): string {
   return `simbinding_v1_${userId}`;
+}
+
+function iosStorageKey(userId: string): string {
+  return `simbinding_ios_v1_${userId}`;
 }
 
 export function readSnapshot(): SimSnapshot {
@@ -68,12 +87,14 @@ export async function loadRecord(userId: string): Promise<BindingRecord | null> 
  * at that time. That is how a user who really changed SIM re-binds. */
 export async function clearBinding(userId: string): Promise<void> {
   await SecureStore.deleteItemAsync(storageKey(userId)).catch(() => {});
+  await SecureStore.deleteItemAsync(iosStorageKey(userId)).catch(() => {});
 }
 
 /** Runs one full check and saves the result. Safe to call often: it only
  * reads local state and never touches the network. */
 export async function runSimCheck(userId: string | null, now = Date.now()): Promise<Decision> {
   if (!userId || SIM_BINDING_MODE === 'off') return { kind: 'skip' };
+  if (Platform.OS === 'ios') return runIosCheck(userId, now);
   const snapshot = readSnapshot();
   if (!snapshot.supported) return { kind: 'skip' };
 
@@ -109,4 +130,91 @@ export async function requestSimPermission(): Promise<boolean> {
     return false;
   }
   return result === PermissionsAndroid.RESULTS.GRANTED;
+}
+
+// ---------------------------------------------------------------------------
+// iPhone (issue 47)
+// ---------------------------------------------------------------------------
+
+async function loadIosRecord(userId: string): Promise<IosRecord | null> {
+  try {
+    return parseIosRecord(await SecureStore.getItemAsync(iosStorageKey(userId)));
+  } catch {
+    return null;
+  }
+}
+
+async function saveIosRecord(userId: string, record: IosRecord): Promise<void> {
+  try {
+    await SecureStore.setItemAsync(iosStorageKey(userId), JSON.stringify(record));
+  } catch {
+    // Same as Android: the next check starts again from the old record.
+  }
+}
+
+async function runIosCheck(userId: string, now: number): Promise<Decision> {
+  // Module missing (should not happen in a real build): skip rather than
+  // nag users about something they cannot fix.
+  if (!nativeIos) return { kind: 'skip' };
+  let supported = false;
+  try {
+    supported = nativeIos.isPlanCheckSupported();
+  } catch {
+    return { kind: 'skip' };
+  }
+
+  const record = await loadIosRecord(userId);
+  let auth: IosAuth | null = null;
+  let hint: IosHint | null = null;
+  if (supported && record?.phone) {
+    try {
+      auth = await nativeIos.getPlanAuthorization(record.phone);
+      if (auth === 'authorized') hint = await nativeIos.getPlanHint(record.phone);
+    } catch {
+      // Apple's call failed (e.g. a temporary system error). Count it as
+      // "could not check": the rules treat it like missing permission, and
+      // the 7-day grace absorbs a short glitch.
+      auth = auth ?? 'not_determined';
+      hint = null;
+    }
+  }
+
+  const decision = evaluateIos({ mode: SIM_BINDING_MODE, signedIn: true, planCheckSupported: supported, record, auth, hint, now });
+  const toSave = nextIosRecord(record, decision, now);
+  if (toSave) await saveIosRecord(userId, toSave);
+  return decision;
+}
+
+export type SavePhoneResult = 'ok' | 'denied' | 'restricted' | 'unsupported' | 'error';
+
+/** Saves the number the user entered (already normalized to E.164) and
+ * shows Apple's permission prompt for it. The number is kept only if it
+ * can be checked; "restricted" means Apple cannot check it on this iPhone,
+ * which usually means a typo or a number of another SIM. */
+export async function saveIosPhone(userId: string, phone: string): Promise<SavePhoneResult> {
+  if (!nativeIos) return 'unsupported';
+  let auth: IosAuth;
+  try {
+    auth = await nativeIos.requestPlanAuthorization(phone);
+  } catch {
+    return 'error';
+  }
+  if (auth === 'restricted') return 'restricted';
+  if (auth === 'unsupported') return 'unsupported';
+  const record = (await loadIosRecord(userId)) ?? { v: 1 as const, phone: null, boundAt: null, lastOkAt: null, failingSince: null };
+  // A number is entered once; changing it means signing in again (see the
+  // comment in simBindingLogic.ts), so an existing number is not replaced.
+  if (!record.phone) await saveIosRecord(userId, { ...record, phone });
+  return auth === 'authorized' ? 'ok' : 'denied';
+}
+
+/** Shows Apple's permission prompt again for the saved number. */
+export async function requestIosPlanPermission(userId: string): Promise<boolean> {
+  const record = await loadIosRecord(userId);
+  if (!nativeIos || !record?.phone) return false;
+  try {
+    return (await nativeIos.requestPlanAuthorization(record.phone)) === 'authorized';
+  } catch {
+    return false;
+  }
 }
