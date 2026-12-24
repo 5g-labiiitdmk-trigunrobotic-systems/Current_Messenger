@@ -105,7 +105,7 @@ taps open the right screen · 30 re-send declined request · 31 leaving a group 
 screen gives up · 35 push token not logged · 36 chat history loads in pages of 300 ·
 37 group call cap names who is left out · 38 mock phone verification removed from
 release · 39 (iOS) encryption declaration (the key was added then REMOVED again on 2026-11-02 after ITMS-90592; App Store Connect asks the questions per build instead) · 41 retry and reason for failed messages · 42 per-device
-push tokens · 43 in-app account deletion.
+push tokens · 43 in-app account deletion · 46 SIM binding, Android (build 14).
 Details and test results for each are in `docs/WORK_LOG.md` section 4.
 
 ### Database (Supabase project vwwedjketyuyhqbrqnvl)
@@ -125,8 +125,8 @@ Not stored: any phone numbers (0 of 133 users have one); 133 users, all with ema
 ### Issue 44 (merged to `main` 2026-11-08; app part ships in build 10)
 "[unable to decrypt]" caused by 30-45 stale `device_keys` rows per test account; the app only looked at the newest 8 (receive) / 4 (send) by created_at. Fix: `last_seen_at`, newest-seen ordering, trusted use of the key a message names. Migration 0018 retires keys outside the newest 8 that are unseen for 30 days (weekly pg_cron); safe for old builds; build 10 re-activates a retired key it is using. Use freshly created accounts for Apple demo accounts and the Simulator recording.
 
-### Issue 46: SIM binding, Android (2026-12-20, branch `fix/issue-46-android-sim-binding`, pushed 2026-12-20, not merged)
-Current is named in DoT's SIM-binding directions (from 1 Jan 2027). Android part built: local module `app/modules/sim-binding` (Kotlin, reports SIMs only), rules in `app/src/lib/simBindingLogic.ts` (hash of SIM details per account, 7-day grace then pause; mode `enforce`), device layer `app/src/lib/simBinding.ts`, overlay `app/src/components/SimBindingGate.tsx`, sign-out clears the binding, new permission READ_PHONE_STATE. 24 off-device tests pass. Kotlin compiled cleanly in EAS Android build 13 (versionCode 13, 2026-12-22, commit c93b190, no warnings on the module); real-phone test on build 13 (Nord 2T) found that the check never ran after a cold start; fixed 2026-12-22 (`serialRunner.ts`); EAS Android build 14 (versionCode 14, commit 26156a2) passed the real-phone re-test on 2026-12-22 (Husenbasha: "its working"); going to Play Production. Do not merge until Husenbasha says so. Open: real-phone test, Play Data safety review, relay-side enforcement, iPhone part (Apple entitlement), phone-number verification.
+### Issue 46: SIM binding, Android (merged to `main` 2026-12-24, `dcc0704`)
+Current is named in DoT's SIM-binding directions (from 1 Jan 2027). Android part built: local module `app/modules/sim-binding` (Kotlin, reports SIMs only), rules in `app/src/lib/simBindingLogic.ts` (hash of SIM details per account, 7-day grace then pause; mode `enforce`), device layer `app/src/lib/simBinding.ts`, overlay `app/src/components/SimBindingGate.tsx`, sign-out clears the binding, new permission READ_PHONE_STATE. 24 off-device tests pass. Kotlin compiled cleanly in EAS Android build 13 (versionCode 13, 2026-12-22, commit c93b190, no warnings on the module); real-phone test on build 13 (Nord 2T) found that the check never ran after a cold start; fixed 2026-12-22 (`serialRunner.ts`); EAS Android build 14 (versionCode 14, commit 26156a2) passed the real-phone re-test on 2026-12-22 (Husenbasha: "its working"); going to Play Production. Open: Play Data safety review, relay-side enforcement, iPhone part (Apple entitlement), phone-number verification.
 
 ### Apple Guideline 2.1 reply (in progress, 2026-11-08)
 Recording made in the iOS Simulator: EAS profile `ios-simulator` (needs `"environment": "production"` so the Supabase/relay variables are baked in; merged to `main` 2026-11-08). Simulator limits: no calls, camera, push. Network note: Android login "Unable to resolve host" on a phone was a DNS/network problem on that phone, not an app bug.

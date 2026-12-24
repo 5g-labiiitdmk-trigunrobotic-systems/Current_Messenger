@@ -48,7 +48,7 @@ Severity: C = critical, H = high, M = medium, L = low. Where = DB / relay / app 
 | 21 | Audio session left in recording mode after a voice note (earpiece / low volume afterwards) | app | branch `fix/issue-21-audio-mode` | In `main`, needs build 8 |
 | 42 | Notifications went to a phone the account had left (one push token per account) | app + DB + relay | branch `fix/issue-42-device-push-tokens` | In `main`; run migration 0008 in Supabase; needs build 8 |
 | 44 | "[unable to decrypt]" when a device's key is older than the newest few of many stale `device_keys` rows (30 to 45 per test account) | app + DB | branch `fix/issue-44-stale-device-keys` | In `main`; migrations 0017 and 0018 applied; app part ships with build 10 |
-| 46 | SIM binding (DoT directions): app must check the bound SIM is still in the phone. Android part | app | branch `fix/issue-46-android-sim-binding` (pushed, not merged) | Built and tested off-device; Kotlin compiled in EAS Android build 13; real-phone test pending; not merged; iPhone part still to do |
+| 46 | SIM binding (DoT directions): app must check the bound SIM is still in the phone. Android part | app | merged to `main` 2026-12-24 (`dcc0704`) | Android build 14 passed real-phone test 2026-12-22 and was sent to Play Production; iPhone part is issue 47 |
 | 1 | `contact_requests` RLS: a user could insert an already-approved request, or approve their own pending request, or rewrite its parties | DB | branch `fix/issue-1-contact-rls` (migration 0009) | In `main`; run migration 0009 in Supabase; no build needed |
 | 8 (email part) | Users could store `email_verified = true` without confirming their email | DB | branch `fix/issue-8-email-verified` (migration 0010) | In `main`; run migration 0010 in Supabase; no build needed |
 | 17 | Transfer log (who messaged whom, when, size) kept forever | DB | branch `fix/issue-17-transfer-log` (migration 0011) | In `main`; run migration in Supabase; no build needed |
@@ -530,6 +530,8 @@ Cause (code bug, not the phone): `SimBindingGate` ignored a check request while 
 Fix: new `app/src/lib/serialRunner.ts` (one run at a time; a request during a run causes exactly one more run afterwards); `SimBindingGate.tsx` uses it.
 Tested (scratchpad): 6 new tests incl. old-vs-new replay of the cold start (old: no decision; new: "no SIM" for the signed-in user), burst of requests = one extra run, never two at once, a failed run does not block later ones. All 30 issue-46 tests pass; `npx tsc --noEmit` clean.
 EAS Android build 14 (versionCode 14, from 26156a2) finished 2026-12-22. Real-phone re-test via Play internal testing on 2026-12-22: Husenbasha reports it working (cold start with SIM removed now shows the screen). Being promoted to Play Production.
+
+### 2026-12-24: Issue 46 merged to `main` (`dcc0704`, --no-ff), on Husenbasha's go-ahead. Android build 14 (from 26156a2, same app code) is the one sent to Play Production.
 
 ## 5. Real-phone checks before releasing build 8
 
